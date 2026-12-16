@@ -4,8 +4,8 @@
   const observationMode = cleanPath === "/observe" || cleanPath.startsWith("/observe-") || search.get("observe") === "1";
   if (!observationMode) return;
 
-  await import('/observation-time.js');
-  const {adelaideInput,adelaideInstant,adelaideCandidates}=globalThis.FrenchyObservationTime;
+  await import('/observation-time.js?v=4-day-slots');
+  const {adelaideInput,adelaideInstant,adelaideCandidates,adelaideDay,withinObservationWindow,observationSlots}=globalThis.FrenchyObservationTime;
   const demoMode = ["localhost", "127.0.0.1"].includes(location.hostname);
   const spotSlug = cleanPath.includes("middleton") || search.get("spot") === "middleton" ? "middleton" : "seaford";
   const spot = spotSlug === "middleton"
@@ -20,7 +20,7 @@
   ];
   const sizeChoices = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 6];
   const conditions = [{ value: "clean", label: "✨ Clean" }, { value: "average", label: "〰 Average" }, { value: "messy", label: "💨 Messy" }];
-  const state = { authenticated: false, configured: true, snapshot: null, actualFt: null, condition: "", records: [], editingId: null, clientToken: makeToken(), saved: false, deleteArmedId: null, timeOffsetMinutes: 0, customObservedAt: null, snapshotRequestId: 0 };
+  const state = { authenticated: false, configured: true, snapshot: null, actualFt: null, condition: "", records: [], editingId: null, clientToken: makeToken(), saved: false, deleteArmedId: null, timeOffsetMinutes: 0, customObservedAt: null, snapshotRequestId: 0, slotDay: null };
 
   document.body.classList.add("observation-mode");
   document.title = `${spot.name} Surf Observation | Frenchy`;
@@ -45,8 +45,8 @@
         <p class="obs-help" id="obsForecastEvidence" aria-live="polite"></p>
         <div class="obs-context-grid" id="obsCheckContext"><div class="obs-context-item"><small>Wind at check</small><b id="obsWindSummary">Loading wind…</b><span id="obsWindDetail">Direction and strength</span></div><div class="obs-context-item"><small>Tide position</small><b id="obsTideSummary">Loading tide…</b><span id="obsTideDetail">Height and next turn</span></div><div class="obs-context-item"><small>Tide change</small><b id="obsTideRange">Loading range…</b><span id="obsTideRangeDetail">Previous to next tide</span></div></div>
         <form id="obsForm" novalidate>
-          <fieldset class="obs-fieldset"><legend>1. Choose observation time <small>Australia/Adelaide · previous 48 hours</small></legend><div class="obs-chips obs-time-chips" id="obsTimes"><button class="obs-chip selected" type="button" data-time-offset="0"><strong>Now</strong><small>current time</small></button><button class="obs-chip" type="button" data-time-offset="30"><strong>30 min</strong><small>ago</small></button><button class="obs-chip" type="button" data-time-offset="60"><strong>1 hour</strong><small>ago</small></button><button class="obs-chip" type="button" data-time-offset="120"><strong>2 hours</strong><small>ago</small></button><button class="obs-chip" type="button" data-time-custom><strong>Choose</strong><small>date & time</small></button></div><div class="obs-other obs-time-custom obs-hidden" id="obsCustomTime"><input class="obs-input" id="obsDateTime" type="datetime-local" step="60" aria-label="Observation date and time in Adelaide"><label id="obsAdelaideTimeChoice" class="obs-hidden">Adelaide Time<select class="obs-input" id="obsDstOccurrence" aria-label="Adelaide Time"><option value="">Adelaide Time</option><option value="earlier">☀️ Summer Time (ACDT, UTC+10:30)</option><option value="later">❄️ Winter Time (ACST, UTC+9:30)</option></select></label><button class="obs-primary" type="button" id="obsUseTime">Use this time</button></div><div class="obs-selected-time-card loading" id="obsSelectedTimeCard" aria-live="polite"><span>Selected observation time</span><strong id="obsSelectedTimePrimary">Now</strong><p id="obsSelectedTime">This observation will be saved at the current time.</p><div class="obs-time-match" id="obsTimeMatch">Loading wave, wind and tide for this time...</div></div></fieldset>
-          <fieldset class="obs-fieldset"><legend>Quick correction <small>fastest option</small></legend><div class="obs-chips" id="obsCorrections">${correctionChoices.map(choice => `<button class="obs-chip" type="button" data-delta="${choice.delta}"><strong>${choice.label}</strong><small data-result>--</small></button>`).join("")}</div></fieldset>
+          <fieldset class="obs-fieldset"><legend>1. Choose observation time <small>Australia/Adelaide</small></legend><div class="obs-time-actions"><button class="obs-chip selected" type="button" id="obsNow" aria-pressed="true">Now</button><button class="obs-chip" type="button" id="obsChooseTime" aria-expanded="false" aria-controls="obsCustomTime">Custom date &amp; time</button></div><div class="obs-slot-days"><label for="obsSlotDay">Observation day</label><select class="obs-input" id="obsSlotDay"></select><div class="obs-chips obs-time-chips" id="obsTimes"></div></div><div class="obs-message" id="obsTimeMessage" role="status"></div><div class="obs-other obs-time-custom obs-hidden" id="obsCustomTime"><input class="obs-input" id="obsDateTime" type="datetime-local" step="60" aria-label="Observation date and time in Adelaide"><label id="obsAdelaideTimeChoice" class="obs-hidden">Adelaide Time<select class="obs-input" id="obsDstOccurrence" aria-label="Adelaide Time"><option value="">Adelaide Time</option><option value="earlier">☀️ Summer Time (ACDT, UTC+10:30)</option><option value="later">❄️ Winter Time (ACST, UTC+9:30)</option></select></label><button class="obs-primary" type="button" id="obsUseTime">Use this time</button></div><div class="obs-selected-time-card loading" id="obsSelectedTimeCard" aria-live="polite"><span>Selected observation time</span><strong id="obsSelectedTimePrimary">Now</strong><p id="obsSelectedTime">This observation will be saved at the current time.</p><div class="obs-time-match" id="obsTimeMatch">Loading wave, wind and tide for this time...</div></div></fieldset>
+          <fieldset class="obs-fieldset" id="obsQuickCorrection"><legend>Quick correction <small>fastest option</small></legend><div class="obs-chips" id="obsCorrections">${correctionChoices.map(choice => `<button class="obs-chip" type="button" data-delta="${choice.delta}"><strong>${choice.label}</strong><small data-result>--</small></button>`).join("")}</div></fieldset>
           <fieldset class="obs-fieldset"><legend>Or tap the actual size</legend><div class="obs-chips obs-size-chips" id="obsSizes">${sizeChoices.map(size => `<button class="obs-chip" type="button" data-size="${size}"><strong>${size}</strong><small>ft</small></button>`).join("")}<button class="obs-chip" type="button" data-size="other"><strong>Other</strong><small>type size</small></button></div><div class="obs-other obs-hidden" id="obsOther"><input class="obs-input" id="obsOtherSize" type="number" min="0" max="8" step="0.25" inputmode="decimal" placeholder="Actual size in feet"><button class="obs-primary" type="button" id="obsUseOther">Use</button></div></fieldset>
           <fieldset class="obs-fieldset"><legend>Wave quality <small>optional</small></legend><div class="obs-chips obs-condition-chips" id="obsQuality">${conditions.map(item => `<button class="obs-chip" type="button" data-condition="${item.value}"><strong>${item.label}</strong></button>`).join("")}</div></fieldset>
           <div id="obsQuickDetails" class="obs-quick-details"><p class="obs-help">Optional — typical waves and occasional sets are different.</p>
@@ -92,15 +92,41 @@
     return `${selectedDay === today ? "Today" : new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Adelaide", day: "numeric", month: "short" }).format(date)} · ${time}`;
   }
 
+  const slotDayLabel = day => new Intl.DateTimeFormat("en-AU", {
+    timeZone: "UTC", day: "numeric", month: "short"
+  }).format(new Date(day + "T00:00:00Z"));
+
+  function renderObservationSlots() {
+    const now = new Date();
+    const dates = [0, -1, -2, -3].map(offset => adelaideDay(now, offset));
+    const picker = $("obsSlotDay");
+    if (!dates.includes(state.slotDay)) state.slotDay = dates[0];
+    if (picker.options[0]?.value !== dates[0]) {
+      picker.innerHTML = dates.map((day, index) =>
+        `<option value="${day}">${index === 0 ? "Today · " : index === 1 ? "Yesterday · " : ""}${slotDayLabel(day)}</option>`
+      ).join("");
+    }
+    picker.value = state.slotDay;
+    $("obsTimes").innerHTML = observationSlots.map(time => {
+      const at = adelaideInstant(`${state.slotDay}T${time}`);
+      const saved = state.records.find(record => toDateTimeInput(record.observedAt) === `${state.slotDay}T${time}`);
+      const selected = state.customObservedAt === at;
+      const upcoming = +new Date(at) > +now;
+      return `<button class="obs-chip${selected ? " selected" : ""}" type="button" data-slot="${at}" aria-pressed="${selected}" ${upcoming ? "disabled" : ""}><strong>${clockLabel(time)}</strong>${saved ? "<small>Saved · edit</small>" : upcoming ? "<small>Upcoming</small>" : ""}</button>`;
+    }).join("");
+  }
+
   function renderSelectedTime() {
     const observedAt = selectedObservedAt();
     const label = observationTimeLabel(observedAt);
     $("obsSelectedTimePrimary").textContent = state.timeOffsetMinutes === 0 ? `Now · ${label}` : label;
     $("obsSelectedTime").textContent = `This observation will be saved for ${label}.`;
     $("obsDateTime").max = toDateTimeInput(new Date());
-    $("obsDateTime").min = toDateTimeInput(Date.now() - 48 * 3600000);
-    document.querySelectorAll("[data-time-offset]").forEach(button => button.classList.toggle("selected", state.timeOffsetMinutes === Number(button.dataset.timeOffset)));
-    document.querySelector("[data-time-custom]")?.classList.toggle("selected", state.timeOffsetMinutes == null);
+    $("obsDateTime").min = adelaideDay(new Date(), -3) + "T00:00";
+    $("obsNow").classList.toggle("selected", state.timeOffsetMinutes === 0);
+    $("obsNow").setAttribute("aria-pressed", String(state.timeOffsetMinutes === 0));
+    $("obsChooseTime").setAttribute("aria-expanded", String(!$("obsCustomTime").classList.contains("obs-hidden")));
+    renderObservationSlots();
   }
 
   function makeToken() {
@@ -122,11 +148,7 @@
     localStorage.setItem(`frenchy-demo-observations-${spot.slug}`, JSON.stringify(records));
   }
 
-  function adelaideDateKey(value) {
-    const parts = new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Adelaide", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(value));
-    const part = type => parts.find(item => item.type === type)?.value || "";
-    return `${part("year")}-${part("month")}-${part("day")}`;
-  }
+  const adelaideDateKey = adelaideDay;
 
   function collectionFor(records) {
     const todayKey = adelaideDateKey(new Date());
@@ -153,11 +175,11 @@
       const sameDay = records.filter(record => adelaideDateKey(record.observedAt) === adelaideDateKey(input.observedAt));
       if (sameDay.length >= 3) { const error = new Error(`Three ${spot.name} observations are already saved for that day. Edit one if a correction is needed.`); error.status = 409; error.result = { dailyLimit: true }; throw error; }
       const now = new Date().toISOString();
-      const record = { id: makeToken(), revision: 1, schemaVersion: 3, observedAt: input.observedAt, createdAt: now, updatedAt: now, timezone: "Australia/Adelaide", location: spot.name, actualFt: input.actualFt, predictedFt: input.snapshot.predictedFt, errorFt: Number((input.actualFt - input.snapshot.predictedFt).toFixed(2)), condition: input.condition || "", note: input.note || "", calculationVersion: input.snapshot.calculationVersion, snapshot: input.snapshot, forecastEvidence:input.snapshot.forecastEvidence, evaluationDetails: input.evaluationDetails, validationStatus: input.validationStatus };
+      const record = { id: makeToken(), revision: 1, schemaVersion: 3, observedAt: input.observedAt, createdAt: now, updatedAt: now, timezone: "Australia/Adelaide", location: spot.name, actualFt: input.actualFt, predictedFt: input.snapshot.predictedFt, errorFt: input.snapshot.predictedFt == null ? null : Number((input.actualFt - input.snapshot.predictedFt).toFixed(2)), condition: input.condition || "", note: input.note || "", calculationVersion: input.snapshot.calculationVersion, snapshot: input.snapshot, forecastEvidence:input.snapshot.forecastEvidence, evaluationDetails: input.evaluationDetails, validationStatus: input.validationStatus };
       records.unshift(record); saveDemoRecords(records); return { observation: record };
     }
     const id = new URL(path, location.href).searchParams.get("id");
-    if (options.method === "PUT") { records = records.map(record => record.id === id ? { ...record, ...input, predictedFt: input.snapshot?.predictedFt ?? record.predictedFt, calculationVersion: input.snapshot?.calculationVersion ?? record.calculationVersion, errorFt: Number((input.actualFt - (input.snapshot?.predictedFt ?? record.predictedFt)).toFixed(2)), updatedAt: new Date().toISOString(), revision: record.revision + 1 } : record); saveDemoRecords(records); return { observation: records.find(record => record.id === id) }; }
+    if (options.method === "PUT") { records = records.map(record => record.id === id ? { ...record, ...input, predictedFt: input.snapshot ? input.snapshot.predictedFt : record.predictedFt, calculationVersion: input.snapshot?.calculationVersion ?? record.calculationVersion, errorFt: (input.snapshot ? input.snapshot.predictedFt : record.predictedFt) == null ? null : Number((input.actualFt - (input.snapshot ? input.snapshot.predictedFt : record.predictedFt)).toFixed(2)), updatedAt: new Date().toISOString(), revision: record.revision + 1 } : record); saveDemoRecords(records); return { observation: records.find(record => record.id === id) }; }
     if (options.method === "DELETE") { records = records.filter(record => record.id !== id); saveDemoRecords(records); return { deleted: true }; }
     return {};
   }
@@ -171,7 +193,7 @@
     const url = `${API}&action=snapshot&at=${encodeURIComponent(observedAt)}`;
     const response = await fetch(url, { credentials: "same-origin", cache: "no-store" });
     const payload = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(payload.error || `${spot.name} forecast request failed`);
+    if (!response.ok) throw Object.assign(new Error(payload.error || `${spot.name} forecast request failed`), { status: response.status });
     if (!payload.observation?.predictedFt && payload.observation?.predictedFt !== 0) {
       throw new Error(`No ${spot.name} forecast row matches the selected time`);
     }
@@ -180,7 +202,7 @@
 
   async function waitForSnapshot(observedAt = selectedObservedAt()) {
     if (!demoMode) return fetchServerSnapshot(observedAt);
-    if(search.get('archive')==='missing')throw new Error('No valid forecast archived before this observation time is available. No later forecast has been substituted.');
+    if(search.get('archive')==='missing')throw Object.assign(new Error('No archived forecast is available for this time.'), { status: 404 });
     for (let attempt = 0; attempt < 80; attempt += 1) {
       const snapshot = window.FrenchyObservation?.getSnapshotAt
         ? window.FrenchyObservation.getSnapshotAt(observedAt)
@@ -206,7 +228,7 @@
   function selectActual(value, sourceButton = null) {
     if (!Number.isFinite(Number(value))) return;
     state.actualFt = sourceButton?.dataset.delta === "0" ? Number(value) : clamp(roundQuarter(value), 0, 8);
-    state.validationStatus = sourceButton?.dataset.delta === "0" ? "confirmed" : "corrected";
+    state.validationStatus = state.snapshot?.observationOnly ? "unspecified" : sourceButton?.dataset.delta === "0" ? "confirmed" : "corrected";
     state.saved = false;
     $("obsSave").disabled = !state.snapshot;
     $("obsSave").textContent = state.editingId ? "Save changes" : `Save ${formatFt(state.actualFt)} ft observation`;
@@ -222,6 +244,8 @@
 
   function forecastEvidenceLabel(record) {
     const evidence=record.forecastEvidence||record.snapshot?.forecastEvidence;
+    if (evidence?.status === 'saved-forecast') return 'Forecast saved before the observation time';
+    if (evidence?.status === 'missing-forecast') return 'No saved forecast for comparison';
     return evidence?.status==='verified-advance'?'Verified advance forecast':evidence?.status==='unverified-comparison'?'Unverified comparison - no advance archive':'Advance forecast not verified (legacy record)';
   }
   function capitalise(value) { const text = String(value || "unknown"); return text ? `${text[0].toUpperCase()}${text.slice(1)}` : "Unknown"; }
@@ -246,6 +270,19 @@
 
   function renderSnapshot() {
     if (!state.snapshot) return;
+    $("obsQuickCorrection").hidden = state.snapshot.observationOnly === true;
+    $("obsCheckContext").hidden = state.snapshot.observationOnly === true;
+    if (state.snapshot.observationOnly) {
+      $("obsPrediction").textContent = "--";
+      $("obsForecastTime").textContent = "Forecast unavailable";
+      $("obsForecastEvidence").textContent = forecastEvidenceLabel(state.snapshot);
+      $("obsTimeMatch").textContent = "Choose the actual size to save this observation.";
+      $("obsSelectedTimeCard").classList.remove("loading", "ready");
+      $("obsSelectedTimeCard").classList.add("error");
+      $("obsSave").textContent = "Choose an actual size";
+      $("obsSave").disabled = true;
+      return;
+    }
     const prediction = Number(state.snapshot.predictedFt);
     const selectedLabel = observationTimeLabel(state.snapshot.observedAt || selectedObservedAt());
     const forecastClock = String(state.snapshot.forecastTime || "").slice(11, 16);
@@ -263,8 +300,8 @@
     $("obsTideRangeDetail").textContent = tide.before?.heightM != null && tide.after?.heightM != null ? `${Number(tide.before.heightM).toFixed(2)} m ${String(tide.before.type).toLowerCase()} → ${Number(tide.after.heightM).toFixed(2)} m ${String(tide.after.type).toLowerCase()}` : "Range unavailable";
     $("obsSelectedTimeCard").classList.remove("loading", "error");
     $("obsSelectedTimeCard").classList.add("ready");
-    $("obsForecastEvidence").textContent=forecastEvidenceLabel(state.snapshot)+(state.snapshot.forecastEvidence?.status==='verified-advance'?'.':'. This comparison is not verified advance-forecast accuracy.');
-    $("obsTimeMatch").textContent = `${state.snapshot.archiveReference ? `Archived ${dateTime(state.snapshot.archiveReference.sealedAt)} Adelaide · ` : (demoMode ? "Synthetic preview · " : "Unverified current-report comparison · ")}✓ Matched ${spot.name} data: ${formatFt(prediction)} ft · ${wind.label} · ${tide.positionLabel}`;
+    $("obsForecastEvidence").textContent=forecastEvidenceLabel(state.snapshot)+(state.snapshot.forecastEvidence?.status==='unverified-comparison'?'. This comparison is not verified advance-forecast accuracy.':'.');
+    $("obsTimeMatch").textContent = `${state.snapshot.archiveReference || state.snapshot.forecastEvidence?.capturedAt ? `Archived ${dateTime(state.snapshot.archiveReference?.sealedAt || state.snapshot.forecastEvidence.capturedAt)} Adelaide · ` : (demoMode ? "Synthetic preview · " : "Unverified current-report comparison · ")}✓ Matched ${spot.name} data: ${formatFt(prediction)} ft · ${wind.label} · ${tide.positionLabel}`;
     document.querySelectorAll("[data-delta]").forEach(button => {
       const result = clamp(roundQuarter(prediction + Number(button.dataset.delta)), 0, 8);
       button.querySelector("[data-result]").textContent = `${formatFt(result)} ft`;
@@ -275,10 +312,15 @@
   async function refreshSnapshotForTime(revealSelection = false) {
     const observedAt = selectedObservedAt();
     const requestId = ++state.snapshotRequestId;
+    setMessage("obsTimeMessage");
+    $("obsQuickCorrection").hidden = true;
+    $("obsCheckContext").hidden = true;
     state.saved = false;
     state.clientToken = makeToken();
     state.snapshot = null;
     state.actualFt = null;
+    state.condition = "";
+    document.querySelectorAll("[data-condition]").forEach(button => button.classList.remove("selected"));
     // New observation times must not inherit the previous check's measured sizes.
     ["obsTypical","obsSets","obsLocalFactors"].forEach(id => { $(id).value = ""; });
     $("obsConfidence").value = "unknown";
@@ -288,7 +330,7 @@
     $("obsSelectedTimeCard").classList.remove("ready", "error");
     $("obsSelectedTimeCard").classList.add("loading");
     $("obsTimeMatch").textContent = `Loading wave, wind and tide for ${observationTimeLabel(observedAt)}...`;
-    $("obsForecastEvidence").textContent=spot.slug==='middleton'?'Middleton uses an unverified current-report comparison until advance archives are supported.':'Matching a verified archive recorded before the observation.';
+    $("obsForecastEvidence").textContent = "Looking up the forecast for the selected time.";
     $("obsPrediction").textContent = "--";
     $("obsForecastTime").textContent = `Loading ${spot.name} data for ${observationTimeLabel(observedAt)}...`;
     $("obsSave").disabled = true;
@@ -303,18 +345,26 @@
       setMessage("obsSaveMessage");
     } catch (error) {
       if (requestId !== state.snapshotRequestId) return;
+      if (error.status === 404) {
+        state.snapshot = { observationOnly: true, observedAt, predictedFt: null, calculationVersion: "forecast-unavailable",
+          forecastEvidence: { status: "missing-forecast" } };
+        renderSnapshot();
+        setMessage("obsSaveMessage");
+        return;
+      }
       state.snapshot = null;
       $("obsSave").disabled = true;
       $("obsSave").textContent = "Prediction unavailable";
       $("obsSelectedTimeCard").classList.remove("loading", "ready");
       $("obsSelectedTimeCard").classList.add("error");
-      $("obsTimeMatch").textContent = spot.slug==='middleton'?`Current Middleton comparison unavailable for ${observationTimeLabel(observedAt)}. No verified advance archive is available.`:`No valid pre-observation archive available for ${observationTimeLabel(observedAt)}. No later forecast substituted.`;
+      $("obsTimeMatch").textContent = `Forecast lookup unavailable for ${observationTimeLabel(observedAt)}.`;
       setMessage("obsSaveMessage", error.message, "error");
     }
   }
 
-  function chooseQuickTime(minutes) {
-    state.timeOffsetMinutes = Number(minutes);
+  function chooseNow() {
+    state.slotDay = adelaideDay(new Date());
+    state.timeOffsetMinutes = 0;
     state.customObservedAt = null;
     $("obsCustomTime").classList.add("obs-hidden");
     refreshSnapshotForTime(true);
@@ -327,7 +377,8 @@
   }
   function showCustomTime() {
     $("obsCustomTime").classList.remove("obs-hidden");
-    $("obsDateTime").value = toDateTimeInput(selectedObservedAt());
+    $("obsDateTime").value = `${state.slotDay || adelaideDay(new Date())}T${toDateTimeInput(selectedObservedAt()).slice(11)}`;
+    $("obsChooseTime").setAttribute("aria-expanded", "true");
     $("obsDateTime").max = toDateTimeInput(new Date());
     updateAdelaideTimeChoice();
     $("obsDateTime").focus();
@@ -336,10 +387,11 @@
   function useCustomTime() {
     let selected;
     try { selected = new Date(adelaideInstant($("obsDateTime").value, $("obsDstOccurrence").value)); }
-    catch(error) { setMessage("obsSaveMessage", error.message, "error"); return; }
-    if (+selected > Date.now() || Date.now() - selected > 48 * 3600000) {
-      setMessage("obsSaveMessage", "Choose an Adelaide time within the previous 48 hours, not in the future.", "error"); return;
+    catch(error) { setMessage("obsTimeMessage", error.message, "error"); return; }
+    if (!withinObservationWindow(selected)) {
+      setMessage("obsTimeMessage", "Choose a past time from today or the previous three Adelaide dates.", "error"); return;
     }
+    state.slotDay = adelaideDay(selected);
     state.timeOffsetMinutes = null;
     state.customObservedAt = selected.toISOString();
     $("obsCustomTime").classList.add("obs-hidden");
@@ -349,7 +401,7 @@
   async function loadRecords() {
     const result = await request(API);
     state.records = result.observations || [];
-    renderProgress(); renderAnalysis(); renderHistory();
+    renderProgress(); renderAnalysis(); renderHistory(); renderObservationSlots();
   }
 
   function renderProgress() {
@@ -389,23 +441,24 @@
 
   function renderAnalysis() {
     const container = $("obsAnalysis");
-    const count = state.records.length;
-    const verified=state.records.filter(r=>(r.forecastEvidence||r.snapshot?.forecastEvidence)?.status==='verified-advance').length;
-    const evidenceSummary=`<p class="obs-help">${verified} verified advance checks; ${count-verified} unverified comparisons or legacy records. These comparison statistics are not verified advance-forecast accuracy; use the private research dashboard for that evaluation.</p>`;
+    const comparisons = state.records.filter(record => Number.isFinite(record.errorFt));
+    const count = comparisons.length;
+    const verified=comparisons.filter(r=>(r.forecastEvidence||r.snapshot?.forecastEvidence)?.status==='verified-advance').length;
+    const evidenceSummary=`<p class="obs-help">${verified} verified advance checks; ${count-verified} other comparisons; ${state.records.length-count} observations without comparisons. These comparison statistics are not verified advance-forecast accuracy; use the private research dashboard for that evaluation.</p>`;
     if (count < 30) {
-      container.innerHTML = evidenceSummary+`<div class="obs-locked"><b>${30 - count} more observations before the first full report</b><p>Early results are deliberately held back so a few unusual days do not lead us to change the calculation too soon.</p></div>`;
+      container.innerHTML = evidenceSummary+`<div class="obs-locked"><b>${30 - count} more comparisons before the first full report</b><p>Early results are deliberately held back so a few unusual days do not lead us to change the calculation too soon.</p></div>`;
       return;
     }
-    const errors = state.records.map(record => Number(record.errorFt));
+    const errors = comparisons.map(record => Number(record.errorFt));
     const mae = mean(errors.map(Math.abs));
     const bias = mean(errors);
     const exact = errors.filter(error => Math.abs(error) <= 0.25).length / count * 100;
     const withinHalf = errors.filter(error => Math.abs(error) <= 0.5).length / count * 100;
-    const direction = groupStats(state.records, "swell direction", record => directionBand(record.snapshot?.activeDriver?.directionDeg));
-    const period = groupStats(state.records, "swell period", record => periodBand(record.snapshot?.activeDriver?.periodS));
-    const tide = groupStats(state.records, "tide movement", record => capitalise(tideContextFor(record.snapshot).movement));
-    const tideRange = groupStats(state.records, "tide range", record => capitalise(tideContextFor(record.snapshot).rangeClass));
-    const wind = groupStats(state.records, "wind", windBand);
+    const direction = groupStats(comparisons, "swell direction", record => directionBand(record.snapshot?.activeDriver?.directionDeg));
+    const period = groupStats(comparisons, "swell period", record => periodBand(record.snapshot?.activeDriver?.periodS));
+    const tide = groupStats(comparisons, "tide movement", record => capitalise(tideContextFor(record.snapshot).movement));
+    const tideRange = groupStats(comparisons, "tide range", record => capitalise(tideContextFor(record.snapshot).rangeClass));
+    const wind = groupStats(comparisons, "wind", windBand);
     const allGroups = [...direction, ...period, ...tide, ...tideRange, ...wind].filter(group => group.count >= 4 && Math.abs(group.bias) >= 0.3).sort((a, b) => Math.abs(b.bias) - Math.abs(a.bias));
     const suggestions = allGroups.slice(0, 4).map(group => `${group.bias > 0 ? "The report tends to underestimate" : "The report tends to overestimate"} by ${Math.abs(group.bias).toFixed(2)} ft during ${group.name.toLowerCase()} ${group.category} conditions (${group.count} observations). Test a ${group.bias > 0 ? "small increase" : "small reduction"} for this band against the full saved dataset before publishing.`);
     const milestone = count >= 100 ? 100 : count >= 60 ? 60 : 30;
@@ -418,21 +471,23 @@
     if (!state.records.length) { container.innerHTML = `<div class="obs-empty">No observations yet. Your first beach check will appear here.</div>`; return; }
     container.innerHTML = state.records.map(record => {
       const errorClass = record.errorFt > 0.1 ? "under" : record.errorFt < -0.1 ? "over" : "";
-      const errorText = Math.abs(record.errorFt) <= 0.1 ? "Correct" : `${record.errorFt > 0 ? "+" : ""}${Number(record.errorFt).toFixed(1)} ft`;
+      const errorText = record.errorFt == null ? "—" : Math.abs(record.errorFt) <= 0.1 ? "Correct" : `${record.errorFt > 0 ? "+" : ""}${Number(record.errorFt).toFixed(1)} ft`;
       const armed = state.deleteArmedId === record.id;
       const wind = windContextFor(record.snapshot);
       const tide = tideContextFor(record.snapshot);
       const tideHeight = Number.isFinite(Number(tide.heightM)) ? `${Number(tide.heightM).toFixed(2)} m` : "height unavailable";
-      return `<article class="obs-record" data-record="${escapeHtml(record.id)}"><div class="obs-record-size ${errorClass}">${escapeHtml(errorText)}</div><div><b>Actual ${formatFt(record.actualFt)} ft · predicted ${formatFt(record.predictedFt)} ft</b><small>${escapeHtml(dateTime(record.observedAt))}${record.condition ? ` · ${escapeHtml(record.condition)}` : ""} · ${escapeHtml(record.calculationVersion)}</small><small>${escapeHtml(forecastEvidenceLabel(record))}</small><small>Confidence: ${escapeHtml(record.evaluationDetails?.observationConfidence||"Not specified")} · Typical: ${record.evaluationDetails?.typicalFt == null ? "—" : formatFt(record.evaluationDetails.typicalFt)+" ft"} · Occasional sets: ${record.evaluationDetails?.occasionalSetFt == null ? "—" : formatFt(record.evaluationDetails.occasionalSetFt)+" ft"}</small><small class="obs-record-context">${escapeHtml(wind.label)} · ${escapeHtml(tide.positionLabel)} · ${escapeHtml(tideHeight)} · ${escapeHtml(tide.rangeLabel)}</small></div><div class="obs-record-actions"><button type="button" data-edit="${escapeHtml(record.id)}">Edit</button><button type="button" data-delete="${escapeHtml(record.id)}" class="${armed ? "delete-armed" : ""}">${armed ? "Tap again to delete" : "Delete"}</button></div></article>`;
+      return `<article class="obs-record" data-record="${escapeHtml(record.id)}"><div class="obs-record-size ${errorClass}">${escapeHtml(errorText)}</div><div><b>Actual ${formatFt(record.actualFt)} ft ${record.predictedFt == null ? "" : ` · predicted ${formatFt(record.predictedFt)} ft`}</b><small>${escapeHtml(dateTime(record.observedAt))}${record.condition ? ` · ${escapeHtml(record.condition)}` : ""} · ${escapeHtml(record.calculationVersion)}</small><small>${escapeHtml(forecastEvidenceLabel(record))}</small><small>Confidence: ${escapeHtml(record.evaluationDetails?.observationConfidence||"Not specified")} · Typical: ${record.evaluationDetails?.typicalFt == null ? "—" : formatFt(record.evaluationDetails.typicalFt)+" ft"} · Occasional sets: ${record.evaluationDetails?.occasionalSetFt == null ? "—" : formatFt(record.evaluationDetails.occasionalSetFt)+" ft"}</small><small class="obs-record-context">${escapeHtml(wind.label)} · ${escapeHtml(tide.positionLabel)} · ${escapeHtml(tideHeight)} · ${escapeHtml(tide.rangeLabel)}</small></div><div class="obs-record-actions"><button type="button" data-edit="${escapeHtml(record.id)}">Edit</button><button type="button" data-delete="${escapeHtml(record.id)}" class="${armed ? "delete-armed" : ""}">${armed ? "Tap again to delete" : "Delete"}</button></div></article>`;
     }).join("");
   }
 
   function startEdit(id) {
     const record = state.records.find(item => item.id === id);
     if (!record) return;
+    ++state.snapshotRequestId;
+    state.slotDay = adelaideDay(record.observedAt);
     state.editingId = id; state.condition = record.condition || ""; state.saved = false;
     $("obsEvaluation").hidden = false; $("obsQuickDetails").hidden = false;
-    state.timeOffsetMinutes = null; state.customObservedAt = record.observedAt; state.snapshot = record.snapshot;
+    state.timeOffsetMinutes = null; state.customObservedAt = record.observedAt; state.snapshot = record.snapshot || { observationOnly: true, observedAt: record.observedAt };
     renderSelectedTime();
     $("obsDateTime").value = toDateTimeInput(record.observedAt);
     renderSnapshot();
@@ -450,7 +505,7 @@
   function cancelEdit() {
     state.editingId = null; state.condition = ""; state.clientToken = makeToken();
     $("obsEvaluation").hidden = false; $("obsQuickDetails").hidden = false;
-    state.timeOffsetMinutes = 0; state.customObservedAt = null;
+    state.timeOffsetMinutes = 0; state.customObservedAt = null; state.slotDay = null;
     $("obsCancelEdit").classList.add("obs-hidden");
     $("obsCustomTime").classList.add("obs-hidden");
     document.querySelectorAll("[data-condition]").forEach(button => button.classList.remove("selected"));
@@ -467,7 +522,7 @@
     try {
       await request(apiRecordUrl(id), { method: "DELETE" });
       state.records = state.records.filter(record => record.id !== id); state.deleteArmedId = null;
-      renderProgress(); renderAnalysis(); renderHistory();
+      renderProgress(); renderAnalysis(); renderHistory(); renderObservationSlots();
     } catch (error) { setMessage("obsSaveMessage", error.message, "error"); }
   }
 
@@ -476,7 +531,9 @@
     if (!state.snapshot || state.actualFt == null || state.saved) return;
     const button = $("obsSave"); button.disabled = true; button.textContent = state.editingId ? "Saving changes…" : "Saving observation…";
     try {
-      const snapshotInput=state.snapshot.schemaVersion===4?{schemaVersion:4,observedAt:state.snapshot.observedAt,archiveReference:{id:state.snapshot.archiveReference.id}}:state.snapshot;
+      const snapshotInput = [4, 5].includes(state.snapshot.schemaVersion)
+        ? { schemaVersion: state.snapshot.schemaVersion, observedAt: state.snapshot.observedAt }
+        : state.snapshot;
       const evaluationDetails={measurementDefinition:$("obsSizeDefinition").value,actualValueMeaning:$("obsActualMeaning").value,
         typicalFt:$("obsTypical").value,occasionalSetFt:$("obsSets").value,observationConfidence:$("obsConfidence").value,
         observerLabel:$("obsObserverLabel").value,unusualLocalFactors:$("obsLocalFactors").value};
@@ -495,9 +552,9 @@
         if (!state.records.some(record => record.id === result.observation.id)) state.records.unshift(result.observation);
         state.saved = true;
         button.textContent = result.deduplicated ? "Already saved ✓" : "Saved ✓";
-        setMessage("obsSaveMessage", result.deduplicated ? "This observation was already saved—no duplicate was created." : result.observation.forecastEvidence?.status==='unverified-comparison'?"Saved with an unverified comparison. No advance forecast is claimed.":"Saved with the full forecast snapshot.", "success");
+        setMessage("obsSaveMessage", result.deduplicated ? "This observation was already saved—no duplicate was created." : result.observation.forecastEvidence?.status==='unverified-comparison'?"Saved with an unverified comparison. No advance forecast is claimed.":result.observation.predictedFt == null ? "Observation saved. Forecast unavailable for comparison." : "Saved with the full forecast snapshot.", "success");
       }
-      renderProgress(); renderAnalysis(); renderHistory();
+      renderProgress(); renderAnalysis(); renderHistory(); renderObservationSlots();
     } catch (error) {
       if (error.status === 409 && error.result?.observation) {
         state.saved = true; button.textContent = "Already saved ✓"; setMessage("obsSaveMessage", error.message, "success");
@@ -538,7 +595,25 @@
     $("obsForm").addEventListener("submit", saveObservation);
     ["obsConfidence","obsTypical","obsSets","obsSizeDefinition","obsActualMeaning","obsObserverLabel","obsLocalFactors"].forEach(id=>$(id).addEventListener('input',()=>{state.saved=false;$("obsSave").disabled=!state.snapshot;$("obsSave").textContent=state.editingId?'Save changes':'Save observation';}));
     $("obsCancelEdit").addEventListener("click", cancelEdit);
-    $("obsTimes").addEventListener("click", event => { const quick = event.target.closest("[data-time-offset]"); const custom = event.target.closest("[data-time-custom]"); if (quick) chooseQuickTime(quick.dataset.timeOffset); if (custom) showCustomTime(); });
+    $("obsNow").addEventListener("click", chooseNow);
+    $("obsChooseTime").addEventListener("click", showCustomTime);
+    $("obsSlotDay").addEventListener("change", event => {
+      state.slotDay = event.target.value;
+      setMessage("obsTimeMessage");
+      if (!$("obsCustomTime").classList.contains("obs-hidden")) showCustomTime();
+      renderObservationSlots();
+    });
+    $("obsTimes").addEventListener("click", event => {
+      const button = event.target.closest("[data-slot]");
+      if (!button) return;
+      const at = button.dataset.slot;
+      const existing = state.records.find(record => toDateTimeInput(record.observedAt) === toDateTimeInput(at));
+      if (existing && !state.editingId) { startEdit(existing.id); return; }
+      state.timeOffsetMinutes = null;
+      state.customObservedAt = at;
+      $("obsCustomTime").classList.add("obs-hidden");
+      refreshSnapshotForTime(true);
+    });
     $("obsUseTime").addEventListener("click", useCustomTime);
     $("obsDateTime").addEventListener("input",updateAdelaideTimeChoice);
     $("obsDateTime").addEventListener("change",updateAdelaideTimeChoice);

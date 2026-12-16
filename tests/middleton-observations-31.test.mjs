@@ -29,7 +29,7 @@ test('Middleton current calculation uses unchanged model output and is explicitl
   assert.equal(snapshot.forecastEvidence.status,'unverified-comparison');assert.equal(snapshot.forecastEvidence.verifiedAdvanceForecast,false);
   assert.equal(snapshot.evaluationProvenance.archivedBeforeObservation,false);assert.equal(snapshot.archiveReference,undefined);
   await assert.rejects(middletonComparison({observedAt:'2026-06-12T02:30',loadReport:()=>{throw Error('must not fetch')}}),/UTC/);
-  await assert.rejects(middletonComparison({observedAt,now:new Date('2026-06-15T03:00:00Z'),loadReport:()=>{throw Error('must not fetch')}}),/48 hours/);
+  await assert.rejects(middletonComparison({observedAt,now:new Date('2026-06-16T03:00:00Z'),loadReport:()=>{throw Error('must not fetch')}}),/previous three Adelaide dates/);
 });
 
 test('Middleton authenticated snapshot avoids archive resolver; Seaford never falls back to a current report',async()=>{

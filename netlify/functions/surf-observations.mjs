@@ -5,9 +5,11 @@ import { resolveArchivedObservation } from "../lib/observation-archive.mjs";
 import {middletonComparison,snapshotEvidence} from "../lib/observation-comparison.mjs";
 import { observationStore } from "../lib/observation-store.mjs";
 
+import observationTime from '../../observation-time.js';
+import { isObservationSlot, readObservationSlot } from '../lib/observation-slots.mjs';
+
 const SCHEMA_VERSION = 3;
 const DUPLICATE_WINDOW_MS = 3 * 60 * 1000;
-const MAX_NEW_OBSERVATION_AGE_MS = 48 * 60 * 60 * 1000;
 const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
 const DAILY_OBSERVATION_LIMIT = 3;
 const jsonHeaders = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
@@ -35,14 +37,16 @@ function cleanText(value, max = 500) {
   return String(value || "").trim().slice(0, max);
 }
 
-function validateObservedAt(value, maxAgeMs = MAX_NEW_OBSERVATION_AGE_MS) {
+function validateObservedAt(value, maxAgeMs = null) {
   if(!/Z$|[+-]\d\d:\d\d$/.test(value||""))throw new Error("Observation timestamps must include UTC or an explicit offset");
   const timestamp = new Date(value);
   const time = timestamp.getTime();
   if (!Number.isFinite(time)) throw new Error("Choose a valid observation time");
   const age = Date.now() - time;
   if (age < -MAX_FUTURE_SKEW_MS) throw new Error("The observation time cannot be in the future");
-  if (age > maxAgeMs) throw new Error("Choose an observation time within the previous 48 hours");
+  if (maxAgeMs == null ? !observationTime.withinObservationWindow(time) : age > maxAgeMs) {
+    throw new Error("Choose an observation time from today or the previous three Adelaide dates");
+  }
   return timestamp.toISOString();
 }
 
@@ -140,7 +144,7 @@ function validateCreate(input) {
   const actualFt = finiteNumber(input.actualFt, 0, 8);
   const predictedFt = finiteNumber(input.snapshot?.predictedFt, 0, 8);
   if (actualFt == null) throw new Error("Choose the actual wave size");
-  if (predictedFt == null) throw new Error("The current prediction is unavailable. Refresh and try again.");
+  if (predictedFt == null && !input.snapshot?.observationOnly) throw new Error("The current prediction is unavailable. Refresh and try again.");
   const condition = ["clean", "average", "messy", ""].includes(input.condition) ? input.condition : "";
   const clientToken = cleanText(input.clientToken, 100).replace(/[^a-zA-Z0-9_-]/g, "");
   if (clientToken.length < 8) throw new Error("Invalid save token. Refresh and try again.");
@@ -150,7 +154,7 @@ function validateCreate(input) {
   validateSnapshotTime(snapshot, observedAt);
   const calculationVersion = cleanText(snapshot?.calculationVersion || "unknown", 100);
   const evaluationDetails=validateEvaluationDetails(input.evaluationDetails,actualFt);
-  if(input.validationStatus === "confirmed" && Math.abs(actualFt-predictedFt) > 0.000001) throw new Error("A confirmed check must preserve the model value. Choose a correction for a different actual size.");
+  if(input.validationStatus === "confirmed" && (predictedFt == null || Math.abs(actualFt-predictedFt) > 0.000001)) throw new Error("A confirmed check must preserve the model value. Choose a correction for a different actual size.");
   return { actualFt, predictedFt, condition, note: cleanText(input.note, 300), clientToken, snapshot, calculationVersion, observedAt, location, evaluationDetails };
 }
 
@@ -165,20 +169,36 @@ function validateUpdate(input, current) {
     const location = validatedSnapshotLocation(snapshot);
     if (location !== current.location) throw new Error("An observation cannot be moved to another location");
     const predictedFt = finiteNumber(snapshot?.predictedFt, 0, 8);
-    if (predictedFt == null) throw new Error("The prediction for that time is unavailable");
+    if (predictedFt == null && !snapshot?.observationOnly) throw new Error("The prediction for that time is unavailable");
     validateSnapshotTime(snapshot, observedAt);
     Object.assign(result, { observedAt, snapshot, predictedFt, calculationVersion: cleanText(snapshot?.calculationVersion || current.calculationVersion || "unknown", 100), schemaVersion: SCHEMA_VERSION, location });
   }
   if(input.evaluationDetails!==undefined)result.evaluationDetails=validateEvaluationDetails(input.evaluationDetails,actualFt);
   if(input.validationStatus!==undefined) {
     if(!['confirmed','corrected','unspecified'].includes(input.validationStatus))throw Error('Invalid validation status');
-    if(input.validationStatus==='confirmed' && Math.abs(actualFt-Number(result.predictedFt??current.predictedFt))>0.000001)throw Error('A confirmed check must preserve the model value');
+    const prediction = 'predictedFt' in result ? result.predictedFt : current.predictedFt;
+    if(input.validationStatus==='confirmed' && (prediction == null || Math.abs(actualFt-prediction)>0.000001))throw Error('A confirmed check must preserve the model value');
     result.validationStatus=input.validationStatus;
   }
   return result;
 }
 
 export function createObservationHandler({openStore=observationStore,authorize=isObservationAdmin,resolveArchive=resolveArchivedObservation,resolveComparison=middletonComparison}={}) {
+async function resolveSnapshot(database, context, location, requestedAt) {
+  let observedAt;
+  try { observedAt = validateObservedAt(requestedAt); }
+  catch (error) { throw Object.assign(error, { status: 400 }); }
+  const query = { context, location, observedAt };
+  const slot = isObservationSlot(observedAt);
+  if (slot) {
+    const stored = await readObservationSlot(database, location, observedAt);
+    if (stored) return stored;
+  }
+  if (location === 'Seaford') return snapshotEvidence(await resolveArchive(query), true);
+  if (slot) throw Object.assign(Error('No forecast was saved before this observation slot.'), { status: 404 });
+  return resolveComparison(query);
+}
+
 return async (request, context) => {
   if (!authorize(request)) return send(401, { error: "Please log in to the observation page." });
   const database=openStore(context),store=()=>database;
@@ -189,8 +209,7 @@ return async (request, context) => {
   if (request.method === "GET") {
     if(url.searchParams.get('action')==='snapshot') {
       try{
-        const query={context,location:requestedLocation,observedAt:url.searchParams.get('at')};
-        const snapshot=requestedLocation==='Middleton'?await resolveComparison(query):snapshotEvidence(await resolveArchive(query),true);
+        const snapshot = await resolveSnapshot(database, context, requestedLocation, url.searchParams.get('at'));
         return send(200,{observation:snapshot});
       }
       catch(error){return send(error.status||503,{error:error.status?error.message:(requestedLocation==='Middleton'?'Current report comparison is temporarily unavailable':'Historical archive is temporarily unavailable'),code:error.code||(requestedLocation==='Middleton'?'COMPARISON_UNAVAILABLE':'ARCHIVE_UNAVAILABLE')});}
@@ -212,14 +231,28 @@ return async (request, context) => {
   let input;
   try { input = JSON.parse(raw || "{}"); } catch { return send(400, { error: "Invalid request" }); }
 
-  if ((request.method==='POST'||request.method==='PUT') && input.snapshot?.schemaVersion===4) {
+  if ((request.method === 'POST' || request.method === 'PUT') && input.snapshot?.observationOnly === true) {
+    let observedAt;
+    try { observedAt = validateObservedAt(input.observedAt); }
+    catch (error) { return send(400, { error: error.message }); }
+    input.snapshot = { schemaVersion: 3, location: requestedLocation, observedAt, predictedFt: null,
+      calculationVersion: 'forecast-unavailable', observationOnly: true,
+      forecastEvidence: { status: 'missing-forecast' } };
+    input.validationStatus = 'unspecified';
+  } else if ((request.method === 'POST' || request.method === 'PUT') && input.snapshot?.schemaVersion === 5) {
+    try {
+      const snapshot = await resolveSnapshot(database, context, requestedLocation, input.observedAt);
+      if (snapshot.schemaVersion !== 5) return send(409, { error: 'The saved forecast is unavailable. Select the time again.' });
+      input.snapshot = snapshot;
+    } catch (error) { return send(error.status || 503, { error: error.status ? error.message : 'The saved forecast is temporarily unavailable.' }); }
+  } else if ((request.method==='POST'||request.method==='PUT') && input.snapshot?.schemaVersion===4) {
     try {
       // Resolve authoritative stored bytes again; never trust client-edited predictions or provenance.
       const snapshot=await resolveArchive({context,location:requestedLocation,observedAt:input.observedAt});
       input.snapshot=snapshotEvidence(snapshot,true);
     } catch(error) {return send(error.status||503,{error:error.status?error.message:'Historical archive is temporarily unavailable',code:error.code||'ARCHIVE_UNAVAILABLE'});}
   }
-  if ((request.method==='POST'||request.method==='PUT') && input.snapshot && input.snapshot.schemaVersion!==4) {
+  if ((request.method==='POST'||request.method==='PUT') && input.snapshot && ![4,5].includes(input.snapshot.schemaVersion) && !input.snapshot.observationOnly) {
     // Legacy/current-report comparisons cannot self-assert verified archive status.
     input.snapshot=snapshotEvidence(input.snapshot,false);
   }
@@ -237,7 +270,7 @@ return async (request, context) => {
     const existing = await listObservations(store, requestedLocation);
     const duplicate = existing.find(record =>
       Math.abs(new Date(record.observedAt).getTime() - new Date(validated.observedAt).getTime()) < DUPLICATE_WINDOW_MS &&
-      Number(record.actualFt) === validated.actualFt && Number(record.predictedFt) === validated.predictedFt
+      Number(record.actualFt) === validated.actualFt && finiteNumber(record.predictedFt, 0, 8) === validated.predictedFt
     );
     if (duplicate) return send(409, { error: "That observation was already saved a moment ago.", duplicate: true, observation: duplicate });
     const observedDate = adelaideDateKey(validated.observedAt);
@@ -251,7 +284,7 @@ return async (request, context) => {
     const record = {
       id, schemaVersion: SCHEMA_VERSION, revision: 1, observedAt: validated.observedAt, createdAt: now, updatedAt: now,
       timezone: "Australia/Adelaide", location: validated.location, actualFt: validated.actualFt,
-      predictedFt: validated.predictedFt, errorFt: Number((validated.actualFt - validated.predictedFt).toFixed(2)),
+      predictedFt: validated.predictedFt, errorFt: validated.predictedFt == null ? null : Number((validated.actualFt - validated.predictedFt).toFixed(2)),
       condition: validated.condition, note: validated.note, calculationVersion: validated.calculationVersion,
       snapshot: validated.snapshot, forecastEvidence: validated.snapshot.forecastEvidence,
       ...(validated.evaluationDetails ? {evaluationDetails:validated.evaluationDetails} : {}),
@@ -277,12 +310,13 @@ return async (request, context) => {
       const targetDayCount = existing.filter(record => record.id !== id && adelaideDateKey(record.observedAt) === adelaideDateKey(validated.observedAt)).length;
       if (targetDayCount >= DAILY_OBSERVATION_LIMIT) return send(409, { error: `Three ${requestedLocation} observations are already saved for that day.`, dailyLimit: true });
     }
+    const prediction = validated.snapshot ? validated.predictedFt : current.predictedFt;
     const updated = {
       ...current, ...validated, updatedAt: new Date().toISOString(), revision: Number(current.revision || 1) + 1,
       ...(validated.snapshot?{forecastEvidence:validated.snapshot.forecastEvidence}:{}),
       originalForecast: current.originalForecast || { predictedFt: current.predictedFt, calculationVersion: current.calculationVersion, snapshot: current.snapshot },
       forecastHistory: validated.snapshot ? [...(current.forecastHistory || []), { revision: current.revision, observedAt: current.observedAt, predictedFt: current.predictedFt, calculationVersion: current.calculationVersion, snapshot: current.snapshot }] : (current.forecastHistory || []),
-      errorFt: Number((validated.actualFt - Number(validated.predictedFt ?? current.predictedFt)).toFixed(2))
+      errorFt: prediction == null ? null : Number((validated.actualFt - Number(prediction)).toFixed(2))
     };
     // An edit is not another explicit Looks right/Correct it validation. Preserve
     // the original research target/status before clearing now-ambiguous details.

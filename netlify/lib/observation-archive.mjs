@@ -1,3 +1,4 @@
+import observationTime from '../../observation-time.js';
 // Read-only historical observation lookup. No providers or recalculation.
 import {gunzipSync} from 'node:zlib';
 import {sha,chooseArchive} from './research-core.mjs';
@@ -5,7 +6,7 @@ import {listJson,researchEnvironment,researchStore} from './research-store.mjs';
 export const noArchive=()=>Object.assign(new Error('No valid forecast archived before this observation time is available. No later forecast has been substituted.'),{status:404,code:'NO_ARCHIVED_FORECAST'});
 export async function archivedObservation({store,location,observedAt,now=new Date()}) {
   if(!/Z$|[+-]\d\d:\d\d$/.test(observedAt||'')||!Number.isFinite(Date.parse(observedAt)))throw Object.assign(new Error('An unambiguous UTC observation time is required'),{status:400});
-  const at=Date.parse(observedAt);if(at>+now||+now-at>48*3600000)throw Object.assign(new Error('Choose an observation time within the previous 48 hours'),{status:400});
+  const at=Date.parse(observedAt);if(!observationTime.withinObservationWindow(at,now))throw Object.assign(new Error('Choose an observation time from today or the previous three Adelaide dates'),{status:400});
   if(location!=='Seaford')throw noArchive();
   const match=chooseArchive({observedAt},await listJson(store,'receipts/'));if(!match)throw noArchive();
   const {receipt,row}=match;

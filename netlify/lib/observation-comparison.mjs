@@ -1,3 +1,4 @@
+import observationTime from '../../observation-time.js';
 import {getSurfReport} from './report-source.mjs';
 import {buildObservationSnapshot} from './report-runtime.mjs';
 
@@ -23,7 +24,7 @@ export function snapshotEvidence(snapshot, verifiedAdvance=false, receivedAt=new
 export async function middletonComparison({observedAt,now=new Date(),loadReport=getSurfReport}) {
   const at=Date.parse(observedAt);
   if(!/Z$|[+-]\d\d:\d\d$/.test(observedAt||'')||!Number.isFinite(at))throw Object.assign(Error('An unambiguous UTC observation time is required'),{status:400});
-  if(at>+now||+now-at>48*3600000)throw Object.assign(Error('Choose an observation time within the previous 48 hours'),{status:400});
+  if(!observationTime.withinObservationWindow(at,now))throw Object.assign(Error('Choose an observation time from today or the previous three Adelaide dates'),{status:400});
   const result=await loadReport('middleton');
   const snapshot=buildObservationSnapshot('middleton',result,observedAt);
   if(!snapshot)throw Object.assign(Error('No current Middleton comparison row matches this time. No verified advance forecast is available.'),{status:404});

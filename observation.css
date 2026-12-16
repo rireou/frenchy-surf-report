@@ -36,3 +36,12 @@ body.observation-mode{margin:0}.observation-root,.observation-root *{box-sizing:
 @media(max-width:760px){.obs-header-actions #obsLogout{display:inline-flex;align-items:center;justify-content:center;min-height:44px}.obs-header-actions:has(#obsLogout:not(.obs-hidden)) .obs-location-switch{flex-basis:100%}}
 
 #obsAdelaideTimeChoice{min-width:0;max-width:100%;flex:1 1 220px}#obsAdelaideTimeChoice:not(.obs-hidden){display:grid;gap:6px}
+
+.obs-time-actions,.obs-slot-days{display:grid;gap:9px}
+.obs-time-actions{grid-template-columns:repeat(2,minmax(0,1fr))}
+.obs-slot-days{margin-top:12px}
+.obs-slot-days label{font-size:13px;font-weight:850}
+.obs-slot-days .obs-time-chips{grid-template-columns:repeat(3,minmax(0,1fr))}
+.obs-slot-days .obs-chip:disabled{opacity:.55;cursor:default}
+#obsCheckContext[hidden],#obsQuickCorrection[hidden]{display:none}
+#obsTimeMessage:empty{display:none}
